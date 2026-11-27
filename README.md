@@ -1,27 +1,17 @@
 # typinGame
 
-## Project setup
-```
-npm install
-```
+Тренажёр скорости печати на Vue 3. В нём можно выбрать режим, создать свой словарь или набор текстов и просмотреть историю упражнений.
 
-### Compiles and hot-reloads for development
-```
-npm run serve
-```
+## Запуск
 
-### Compiles and minifies for production
-```
-npm run build
-```
+Нужен Node.js и npm. Установите зависимости командой `npm ci`. Запустите `npm run server` в одном терминале и `npm run serve` в другом. Демо хранит режимы и результаты в локальном `db.json` через json-server на порту 3000. Если адрес API отличается, укажите `VUE_APP_API_URL` в `.env.local` перед запуском или сборкой.
 
-### Lints and fixes files
-```
-npm run lint
-```
+- `npm test` проверяет ввод, расчёт результата и статистику.
+- `npm run lint` проверяет формат и правила Vue.
+- `npm run build` собирает интерфейс в `dist`. Для тренировки по-прежнему требуется API.
 
-### Customize configuration
-See [Configuration Reference](https://cli.vuejs.org/config/).
+## Как считаются результаты
 
-Demonstration:
-![all text](https://github.com/Arthur410/typinGame/blob/master/preview.gif)
+Скорость измеряется в знаках в минуту с первого ввода. Ошибка засчитывается при переходе от правильного ввода к ошибочному. Точность рассчитывается как доля символов за вычетом числа ошибок, с нижней границей 0%. Статистика показывает средние результаты и максимум по месяцам для самого частого режима. Старые записи без года показаны отдельно.
+
+![Демонстрация](./preview.gif)

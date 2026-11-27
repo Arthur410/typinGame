@@ -1,243 +1,133 @@
 <template>
   <div class="text">
     <div class="container">
-      <div class="text_inner" v-if="!textDone">
+      <p v-if="loading" role="status">Загрузка текста…</p>
+      <p v-else-if="loadError" role="alert">{{ loadError }} <button @click="load">Повторить</button></p>
+      <div class="text_inner" v-else-if="!textDone">
           <div class="text_placeholder">
             <span class="text_before">{{textBefore}}</span>
             <span class="text_symbol">{{textSym}}</span>
             <span class="text_after">{{textAfter}}</span>
           </div>
           <div class="mt15"></div>
-          <input class="text_input" v-model="textTyped" @input="typeCheck"/>
+          <input class="text_input" aria-label="Текст для тренировки" :class="{ error: session.wrong }" v-model="textTyped"/>
       </div>
       <div class="mt15"></div>
       <div v-if="!textDone" class="text_progress" :key="restSymbols">Осталось набрать {{restSymbols}} символов</div>
       <div class="mt15"></div>
-      <div v-if="!textDone" class="text_errors" :key="restSymbols">Кол-во ошибок: {{errors}}</div>
+      <div v-if="!textDone" class="text_errors" :key="restSymbols">Кол-во ошибок: {{session.errors}}</div>
       <div class="result" style="text-align: center">
         <p class="typeSpeed" v-if="textDone">Ваша скорость составляет {{typeSpeed}} зн/мин.</p>
         <div class="mt15"></div>
         <p class="typeAccuracy" v-if="textDone">{{errorsText}}. Ваша точность составляет {{typeAccuracy}}%</p>
         <div class="mt15"></div>
-        <button v-if="textDone" @click="textRefresh" class="text_refresh">Заново</button>
+        <p v-if="saveStatus === 'saving'" role="status">Сохраняем результат…</p>
+        <p v-if="saveStatus === 'failed'" role="alert">Результат не сохранён. <button @click="saveResult">Повторить</button></p>
+        <button v-if="textDone" :disabled="saveStatus === 'saving'" @click="textRefresh" class="text_refresh">Заново</button>
       </div>
     </div>
   </div>
 </template>
 
 <script>
-import axios from "axios";
+import { getModes, getStatistics, saveStatistics } from '../game/api'
+import { defaultMode, selectedMode, selectMode } from '../game/selectedMode'
+import { createSession, generateText, updateSession } from '../game/typing.mjs'
+import { localDate } from '../game/statistics.mjs'
+
 export default {
   data() {
     return {
-      words: [],
-      textTyped: '',
-      wordsTypedLength: 0,
-      textDone: false,
-      textGoal: '',
-      typeSpeed: 0,
-      restSymbols: 0,
-      textBefore: '',
-      textAfter: '',
-      textSym: '',
-      prevSym: '',
-      timeStart:0,
-      timeEnd:0,
-      prevLen: 0,
-      errors: 0,
-      lastError: 0,
-      typeAccuracy: 0,
-      errorsText: '',
+      session: createSession(''),
+      modeName: '',
+      loading: true,
+      loadError: '',
+      loadId: 0,
+      saveStatus: '',
+      pendingResult: null,
       curMax: 0,
     }
   },
+  computed: {
+    ready() { return !this.loading && !this.loadError },
+    textDone() { return Boolean(this.session.result) },
+    typeSpeed() { return this.session.result?.speed },
+    typeAccuracy() { return this.session.result?.accuracy },
+    errorsText() { return 'Количество ошибок: ' + this.session.errors },
+    restSymbols() { return this.session.text.length - this.session.progress },
+    textBefore() { return this.session.text.slice(0, this.session.progress) },
+    textSym() { return this.session.text[this.session.progress] || '' },
+    textAfter() { return this.session.text.slice(this.session.progress + 1) },
+    textTyped: {
+      get() { return this.session.input },
+      set(input) { this.typeCheck(input) },
+    },
+  },
   methods: {
-    typeCheck() {
-      if (!this.timeStart) {
-        this.timeStart = Math.round(+new Date())
-      }
-      let curLen = this.wordsTypedLength
-      let curWord = this.textTyped
-      let temp = '';
-      // Минимальная длина для дальнейшей проверки слова на правильность
-      let minWordLen = 0;
-
-      (curWord.length < this.words[curLen].length) ? minWordLen = curWord.length : minWordLen = this.words[curLen].length;
-      // Составляем слово, с которым нужно проверять введенное
-      for (let i = 0; i < minWordLen; i++) {
-        temp += this.words[curLen][i]
-      }
-
-      // Сравниваем на то, не является ли последним словом введенное слово, т.к. в таком случае пробел прибавлять не требуется, также нужна проверка на длину слова, т.к. например в середине слова пробел не требуется.
-      if (curLen !== this.words.length - 1 && curWord.length - 1 === this.words[curLen].length) {
-        temp += " "
-      }
-
-      if (curWord !== temp || curWord === "" || temp === "") {
-        if (curWord !== temp && !document.querySelector(".text_input").classList.contains("error")) {
-          this.errors++
-          document.querySelector(".text_input").classList.add("error")
-          this.lastError = 1
-        } else if (curWord === "" && this.prevLen === 1) {
-          document.querySelector(".text_input").classList.remove("error")
-          this.textAfter = this.textSym + this.textAfter
-          this.textSym = ""
-        } else if (curWord === "" && this.prevLen > 1) {
-          this.textBefore += this.textSym
-          this.textBefore = this.textBefore.split(" ")
-          this.textAfter = this.textBefore.pop() + this.textAfter
-          this.textSym = ""
-          this.textBefore = this.textBefore.join(" ") + " "
+    async load() {
+      const id = ++this.loadId
+      this.loading = true
+      this.loadError = ''
+      try {
+        const modes = (await getModes()).filter(mode => mode && typeof mode.name === 'string')
+        if (id !== this.loadId) return
+        const mode = modes.find(mode => mode.name === selectedMode.value) ||
+          modes.find(mode => mode.name === defaultMode) || modes[0]
+        const text = mode ? generateText(mode) : ''
+        if (!text) {
+          this.loadError = 'В выбранном режиме нет текста для тренировки.'
+          return
         }
-        this.prevLen = curWord.length
-      } else {
-        document.querySelector(".text_input").classList.remove("error")
-        if (this.prevLen < curWord.length) {
-          if (this.lastError) {
-            if (curLen >= 1 && curWord.length <= 1) {
-              this.textSym = curWord[curWord.length - 1]
-              this.restSymbols--
-              if (this.textAfter[0] === " ") {
-                this.textAfter = this.textAfter.slice(2)
-
-              } else {
-                this.textAfter = this.textAfter.slice(1)
-              }
-            } else { //
-              this.textSym = curWord[curWord.length - 1]
-              this.restSymbols--
-              this.textAfter = this.textAfter.slice(1)
-            }
-          } else { // Если ввод идет правильно по тексту
-            this.textSym = curWord[curWord.length - 1]
-            this.restSymbols--
-            this.textAfter = this.textAfter.slice(1)
-            if (curWord.length > 1) {
-              this.textBefore += curWord[curWord.length - 2]
+        this.modeName = mode.name
+        if (selectedMode.value !== mode.name) selectMode(mode.name)
+        this.session = createSession(text)
+        this.curMax = 0
+        getStatistics().then(records => {
+          if (id !== this.loadId) return
+          for (const entry of records) {
+            if (entry?.modeName === mode.name && Number.isFinite(entry.speed)) {
+              this.curMax = Math.max(this.curMax, entry.speed)
             }
           }
-        } else if (curWord.length < this.words[curLen].length) {
-          if (this.prevLen > curWord.length && this.lastError) {
-            if (curWord === temp && curWord.length === 1 && this.prevLen !== 2) {
-              this.textSym = curWord[curWord.length - 1]
-              this.restSymbols--
-              this.textAfter = this.textAfter.slice(1)
-              if (curWord.length > 1) {
-                this.textBefore += curWord[curWord.length - 2]
-              }
-            }
-            //
-          } else {
-            this.textSym = curWord[curWord.length - 1]
-            this.textAfter = this.prevSym + this.textAfter
-            this.textBefore = this.textBefore.slice(0, -1)
-          }
-        }
-        this.prevSym = this.textSym
-        this.prevLen = curWord.length
-        this.lastError = 0
-      }
-      // Если слово не последнее в тексте
-      if (curWord === this.words[curLen] + " " && curLen !== this.words.length - 1) {
-        this.wordsTypedLength++
-        this.textBefore += " "
-        this.textTyped = ""
-        this.prevLen = -1
-      } else if (curLen === this.words.length - 1 && curWord === this.words[curLen]) {
-        this.wordsTypedLength++
-        this.textBefore += " "
-        this.textTyped = ""
-        this.prevLen = -1
-      }
-      // Проверка на выполненность текста
-      if (this.wordsTypedLength === this.words.length) {
-        this.typeAccuracy = Math.round(((this.textGoal.length - this.errors) / this.textGoal.length) * 100)
-        curLen = 0
-        this.words = Array.from(this.textGoal.split(" "))
-        this.textDone = true
-        this.timeEnd = Math.round(+new Date())
-        this.typeSpeed = Math.round(this.textGoal.length / ((this.timeEnd - this.timeStart) / 1000) * 60)
-        console.log(this.typeSpeed, this.curMax)
-        if (this.typeSpeed > this.curMax) {
-          alert(`Поздравляем! Вы набирали со скоростью ${this.typeSpeed}. Это ваш личный рекорд в режиме ${localStorage.getItem("mode")}!`)
-        }
-        let data = {
-          "speed": this.typeSpeed,
-          "modeName": localStorage.getItem("mode"),
-          "accuracy": this.typeAccuracy,
-          "time": Math.round((this.timeEnd - this.timeStart) / 1000),
-          "date": new Date().getDate() + "." + (new Date().getMonth() + 1)
-        }
-        axios.post("/statistics", data, {headers:{"Content-Type" : "application/json"}})
-        let temp = this.declOfNum(this.errors, ['ошибку', 'ошибки', 'ошибок'])
-        this.errorsText = `Вы сделали ${this.errors} ${temp}`
+        }).catch(() => {})
+      } catch {
+        if (id === this.loadId) this.loadError = 'Не удалось загрузить режимы. Проверьте, запущен ли сервер.'
+      } finally {
+        if (id === this.loadId) this.loading = false
       }
     },
-    getRandomIntInclusive(min, max) {
-      min = Math.ceil(min);
-      max = Math.floor(max);
-      return Math.floor(Math.random() * (max - min + 1)) + min; //Максимум и минимум включаются
+    typeCheck(input) {
+      if (!this.ready || this.textDone) return
+      this.session = updateSession(this.session, input, performance.now())
+      if (!this.textDone) return
+
+      this.pendingResult = { ...this.session.result, modeName: this.modeName, date: localDate(new Date()) }
+      this.saveResult()
+    },
+    async saveResult() {
+      if (this.saveStatus === 'saving' || !this.pendingResult) return
+      const result = this.pendingResult
+      this.saveStatus = 'saving'
+      try {
+        await saveStatistics(result)
+        this.saveStatus = 'saved'
+        this.pendingResult = null
+        if (result.speed > this.curMax) {
+          this.curMax = result.speed
+          alert(`Поздравляем! ${result.speed} зн/мин. Это ваш личный рекорд в режиме «${result.modeName}»!`)
+        }
+      } catch {
+        this.saveStatus = 'failed'
+      }
     },
     textRefresh() {
-      this.words = Array.from(this.textGoal.split(" "))
-      this.wordsTypedLength = 0
-      this.textDone = false
-      this.typeSpeed = 0
-      this.restSymbols = this.textGoal.length
-      this.textAfter = this.textGoal
-      this.textTyped =this.textBefore = this.textSym = this.prevSym = ''
-      this.timeStart = this.timeEnd = this.prevLen = this.errors = this.lastError = this.typeAccuracy= 0
+      this.session = createSession(this.session.text)
+      this.pendingResult = null
+      this.saveStatus = ''
     },
-    declOfNum(n, text_forms) {
-      n = Math.abs(n) % 100;
-      let n1 = n % 10;
-      if (n > 10 && n < 20) { return text_forms[2]; }
-      if (n1 > 1 && n1 < 5) { return text_forms[1]; }
-      if (n1 === 1) { return text_forms[0]; }
-      return text_forms[2];
-    }
   },
-  created() {
-    let mode = localStorage.getItem('mode')
-    axios.get('/modes').then(response => {
-      for (let i = 0; i < response.data.length; i++) {
-        if (response.data[i].name === mode) {
-          if (response.data[i].modeCreate === "withWords") {
-            const maxWords = 40;
-            let modeWords = response.data[i].textBase.split(" ")
-            for (let j = 0; j < maxWords; j++) {
-              this.textGoal += modeWords[this.getRandomIntInclusive(0, modeWords.length - 1)]
-              if (j === maxWords - 1) {
-                this.textGoal += "."
-              } else {
-                this.textGoal += " "
-              }
-            }
-          } else if (response.data[i].modeCreate === "wholeText") {
-            const tempText = response.data[i].textBase[this.getRandomIntInclusive(0, response.data[i].textBase.length - 1)]
-            if (tempText[tempText.length - 1] === '.') {
-              this.textGoal = tempText
-            } else {
-              this.textGoal = tempText + '.'
-            }
-          }
-        }
-      }
-    }).then(() => {
-      this.restSymbols = this.textGoal.length
-      this.textAfter = this.textGoal
-      this.words = Array.from(this.textGoal.split(" "))
-    })
-    axios.get('/statistics').then(response => {
-      for (let i = 0; i < response.data.length; i++) {
-        if (response.data[i].modeName === mode) {
-          if (response.data[i].speed > this.curMax) {
-            this.curMax = response.data[i].speed
-          }
-        }
-      }
-    })
-  }
+  created() { this.load() },
+  beforeUnmount() { this.loadId++ },
 }
 </script>
 

@@ -3,45 +3,48 @@
     <div class="container">
       <div class="modes_row">
         <div class="modes_choice">
+          <p v-if="loading" role="status">Загрузка режимов…</p>
+          <p v-if="error" role="alert">{{ error }}</p>
           <div v-for="mode in modes" class="modes_item" style="align-items: center" :key="mode.id">
             <span style="width:30px; height:30px; display:block; content:''; background:gray"></span>
             <div class="modes_item-info">
-                <h1 style="font-size:22px;" @click="modeChange(mode.name)">{{ mode.name }}</h1>
+                <h2><button type="button" class="mode-title" @click="modeChange(mode.name)">{{ mode.name }}</button></h2>
                 <p style="margin-top: 15px;">{{ mode.description }}</p>
                 <div class="mt15"></div>
-                <button v-if="!mode.base" @click="deleteMode(mode.id)">Удалить режим</button>
+                <button v-if="!mode.base" :disabled="busy" @click="deleteMode(mode.id)">Удалить режим</button>
             </div>
           </div>
         </div>
         <div class="modes_create">
-          <button @click="modalChange">Создать свой режим</button>
-          <div class="modal" v-if="modal">
+          <button :disabled="loading || busy" @click="modalChange">Создать свой режим</button>
+          <dialog ref="dialog" class="mode-dialog" aria-label="Создать свой режим" @cancel.prevent="modalChange">
             <div class="modal_block">
-              <span class="modal_close" @click="modalChange"></span>
-              <div class="modes_interface" >
+              <button type="button" class="modal_close" aria-label="Закрыть" :disabled="busy" @click="modalChange"></button>
+              <form class="modes_interface" @submit.prevent="setMode">
                 <label for="mode_name" class="bold">Название режима</label>
                 <input id="mode_name" type="text" v-model="modeName">
                 <div class="mt15"></div>
-                <label class="bold">Описание режима</label>
+                <label for="mode_desc" class="bold">Описание режима</label>
                 <textarea id="mode_desc" v-model="modeDesc"></textarea>
                 <div class="mt15"></div>
-                <label for="mode_types" class="bold">Тип режима</label>
-                <form id="mode_types" class="mode_types" style="padding-left: 10px">
-                  <input name="mode_type" value="withWords" id="words" type="radio" style="margin-right: 5px;">
+                <fieldset class="mode_types">
+                  <legend class="bold">Тип режима</legend>
+                  <input v-model="modeType" name="mode_type" value="withWords" id="words" type="radio" style="margin-right: 5px;">
                   <label for="words">Слова (Текст для игры будет составляться из слов введенного вами текста, перемешанных в случайном порядке)</label>
                   <div class="mt15"></div>
-                  <input name="mode_type" value="wholeText" id="text" type="radio" style="margin-right: 5px;">
+                  <input v-model="modeType" name="mode_type" value="wholeText" id="text" type="radio" style="margin-right: 5px;">
                   <label for="text">Текст (Цельные тексты, разделяемые пустой строкой, единственный текст на словарь также допускается)</label>
-                </form>
+                </fieldset>
                 <div class="mt15"></div>
-                <label class="bold">Содержание</label>
+                <label for="mode_content" class="bold">Содержание</label>
                 <textarea id="mode_content" class="mode_content" v-model="modeContent"></textarea>
                 <div class="mt15"></div>
 
-                <button @click="modalChange(); setMode(modeName, modeDesc, modeContent); ">Добавить</button>
-              </div>
+                <p v-if="formError" role="alert">{{ formError }}</p>
+                <button type="submit" :disabled="busy">Добавить</button>
+              </form>
             </div>
-          </div>
+          </dialog>
         </div>
       </div>
     </div>
@@ -49,123 +52,85 @@
 </template>
 
 <script>
-import axios from 'axios'
-//миксин нужен из за того, что на главном экране высота во всю высоту пользовательского окна,
-//на остальных же нужно возвращать в обычное состояние
-import heightChange from '../heightChange'
+import { getModes, addMode, deleteMode } from '../game/api'
+import { defaultMode, selectedMode, selectMode } from '../game/selectedMode'
 export default {
   data() {
-    return {
-      modes: [],
-      modal: false,
-      modeName:'',
-      modeDesc: '',
-      modeContent: '',
-      modesCounter: 0,
-    }
+    return { modes: [], modeName: '', modeDesc: '', modeContent: '', modeType: '',
+      loading: true, busy: false, error: '', formError: '' }
   },
-  mixins: [heightChange],
   methods: {
     // Функция, для создания списка показа режимов
-    getFromData() {
-      this.modes = []
-      axios.get("/modes").then(response => {
-        for (let i = 0; i < response.data.length; i++) {
-          // flag нужен для того, чтобы не закидывать повторяющиеся режимы в массив при добавке / удалении
-          let flag = 1;
-          if (this.modes.length !== 0) {
-            for (let j = 0; j < this.modes.length; j++) {
-              // Если в массиве уже есть такой элемент, то флаг ставится 0, т.е. далее он не добавляется
-              if (JSON.stringify(response.data[i]) === JSON.stringify(this.modes[j])) {
-                flag = 0
-              }
-            }
-          }
-          if (flag) {
-            this.modes.push(response.data[i])
-          }
-        }
-      })
+    async getFromData() {
+      try {
+        this.modes = (await getModes()).filter(mode => mode && typeof mode.name === 'string' && mode.id != null)
+      } catch {
+        this.error = 'Не удалось загрузить режимы. Проверьте, запущен ли сервер.'
+      } finally {
+        this.loading = false
+      }
     },
     // Открытие и закрытие модального окна
     modalChange() {
-      this.modal = !this.modal
-      const body = document.querySelector('body')
-      if (!body.classList.contains('locked')) {
-        body.classList.add('locked')
-        body.style.height = "100vh"
-        body.style.overflow = "hidden"
-      } else {
-        body.classList.remove('locked')
-        body.style.height = "unset"
-        body.style.overflow = "auto"
+      if (this.busy) return
+      const dialog = this.$refs.dialog
+      if (dialog.open) dialog.close()
+      else {
+        this.formError = ''
+        dialog.showModal()
       }
     },
     // Функция для добавления режима
-    setMode(name, description, content) {
-      let value = ''
-      try {
-        value = document.querySelector('input[name="mode_type"]:checked').value
-      } catch {
-        let missedOptions = []
-        if (!name) {
-          missedOptions.push("название режима")
-        }
-        if (!description) {
-          missedOptions.push("описание режима")
-        }
-        if (!content) {
-          missedOptions.push("содержимое режима")
-        }
-        missedOptions.push("тип режима")
-        alert("Вы не ввели" + " " + missedOptions.join(', '))
+    async setMode() {
+      if (this.busy) return
+      const name = this.modeName.trim()
+      const description = this.modeDesc.trim()
+      const content = this.modeContent.trim()
+      if (!name || !description || !content || !this.modeType) {
+        this.formError = 'Заполните название, описание, содержание и тип режима.'
         return
       }
-      if (value === "withWords") {
-        content = content.split(" ").filter(function(entry) { return entry.trim() !== ''; }).join(" ")
-      } else if (value === "wholeText") {
-        content = content.split("\n").filter(function(entry) { return entry.trim() !== ''; });
+      if (this.modes.some(mode => mode.name.toLowerCase() === name.toLowerCase())) {
+        this.formError = 'Режим с таким названием уже существует.'
+        return
       }
-      let data = JSON.stringify({
-        id: this.counter++,
-        name,
-        description,
-        "textBase": content,
-        "modeCreate": value,
-        base: false,
-      });
-      axios.post('/modes', data, {headers:{"Content-Type" : "application/json"}}).then(() => {
-        this.getFromData()
-        alert("Режим успешно добавлен.")
-      }).catch(error => {
-        console.log(error)
-      });
-      this.modeName = ''
-      this.modeDesc = ''
-      this.modeContent = ''
+      this.busy = true
+      this.formError = ''
+      const textBase = this.modeType === 'withWords'
+        ? content.replace(/\s+/g, ' ')
+        : content.split(/\r?\n/).map(text => text.trim()).filter(Boolean)
+      try {
+        const { data } = await addMode({ name, description, textBase, modeCreate: this.modeType, base: false })
+        this.modes = [...this.modes, data]
+        this.modeName = this.modeDesc = this.modeContent = this.modeType = ''
+        this.$refs.dialog?.close()
+      } catch {
+        this.formError = 'Не удалось сохранить режим. Попробуйте ещё раз.'
+      } finally {
+        this.busy = false
+      }
     },
     // Функция для удаления режима
     async deleteMode(id) {
+      if (this.busy) return
+      this.busy = true
+      this.error = ''
       try {
-        await axios.delete(`/modes/${id}`)
-        this.getFromData()
-        localStorage.setItem('mode', 'Обычный')
-        alert("Режим успешно удален.")
-        this.$router.go(0);
+        const mode = this.modes.find(mode => mode.id === id)
+        await deleteMode(id)
+        this.modes = this.modes.filter(mode => mode.id !== id)
+        if (mode?.name === selectedMode.value) selectMode(defaultMode)
       } catch {
-        alert("Произошла неожиданная ошибка.")
+        this.error = 'Не удалось удалить режим. Попробуйте ещё раз.'
+      } finally {
+        this.busy = false
       }
     },
-    modeChange(mode) {
-      localStorage.setItem("mode", mode)
-      this.$router.go(0);
-    },
+    modeChange(name) { selectMode(name) },
   },
   created() {
     this.getFromData()
-    this.counter = this.modes.length
-    this.defaultHeight()
-  }
+  },
 }
 </script>
 
@@ -194,22 +159,26 @@ export default {
 .modes_create button:hover {
   opacity: 1;
 }
-.modal {
-  width: 100%;
-  height: 100vh;
-  overflow: hidden;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  position: absolute;
-  top: 0;
-  left: 0;
-  background: rgba(0,0,0, 0.6);
-  z-index: 22;
+.mode-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(80%, 60rem);
+  max-height: 90vh;
+  overflow: auto;
+}
+.mode-dialog::backdrop {
+  background: rgba(0,0,0,0.6);
+}
+.mode-title {
+  font-size: 22px;
+  padding: 0;
+  background: none;
+  color: inherit;
 }
 .modal_block {
   padding:15px;
-  width: 80%;
+  width: 100%;
   background: #ffff;
   position: relative;
 }
@@ -223,6 +192,7 @@ export default {
   display: block;
   width: 20px;
   height: 20px;
+  padding: 0;
   cursor:pointer;
 }
 .modal_close:before {

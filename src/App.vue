@@ -1,36 +1,30 @@
 <template>
-  <AppHeader :current-mode="currentMode" />
-  <router-view />
+  <div class="app-layout" :class="{ 'app-layout--viewport': $route.path !== '/modes' }">
+    <AppHeader :current-mode="currentMode" />
+    <router-view />
+  </div>
 </template>
 
 <script>
 import AppHeader from './modules/App-header'
+import { selectedMode } from './game/selectedMode'
 export default {
-  data() {
-    return {
-      text: '',
-      currentMode: localStorage.getItem("mode"),
-    }
-  },
-  components: {
-    AppHeader,
-  },
+  setup() { return { currentMode: selectedMode } },
+  components: { AppHeader },
   created() {
     document.querySelector('body').classList.add('vsc-initialized')
   },
-  methods: {
-    defaultHeight() {
-      const app = document.querySelector('#app')
-      app.style.height = "auto"
-      app.style.display = "block"
-      app.style.flexDirection = "inherit"
-    },
-
-  }
 }
 </script>
 
 <style>
+/* На страницах тренировки и статистики основной блок занимает всё окно. */
+.app-layout--viewport {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
 .container {
   max-width: 1200px;
   margin: 0 auto;
@@ -76,14 +70,9 @@ button:hover {
   box-sizing: border-box;
 }
 
-:focus,
-:active {
-  outline: none;
-}
-
-a:focus,
-a:active {
-  outline: none;
+:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 
 nav,
